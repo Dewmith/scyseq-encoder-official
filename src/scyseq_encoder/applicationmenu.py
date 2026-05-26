@@ -26,7 +26,7 @@ class ApplicationMenu(tkinter.Menu):
                                      command=master.reset,
                                      state=tkinter.NORMAL)
         self.action_menu.add_separator()
-        self.action_menu.add_command(label='Quit', command=master.quit)
+        self.action_menu.add_command(label='Quit', command=master.quit_session)
 
         # Help Menu
         # FIXME: not implemented...
@@ -41,3 +41,10 @@ class ApplicationMenu(tkinter.Menu):
         """
         for idx in [0,1,2,4]:
             self.action_menu.entryconfigure(idx, state=tkinter.DISABLED)
+
+    def enable_actions(self):
+        """
+        When an action finishes they are all enabled
+        """
+        for idx in [0,1,2,4]:
+            self.action_menu.entryconfigure(idx, state=tkinter.NORMAL)

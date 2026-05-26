@@ -14,8 +14,8 @@ import tkinter.filedialog
 from functools import partial
 from datetime import datetime
 
-import codix.encoder.utils as U
-import codix.encoder.htmlreport as H
+import scyseq_encoder.utils as U
+import scyseq_encoder.htmlreport as H
 
 VERSION = '0.9'
 
@@ -39,8 +39,8 @@ class NewCode(tkinter.LabelFrame):
 
         name_label = tkinter.Label(projectframe, text='Name: ')
         name_label.grid(row=0, column=0)
-        name_entry = tkinter.Entry(projectframe, textvariable=self.project_name)
-        name_entry.grid(row=0, column=2)
+        self.name_entry = tkinter.Entry(projectframe, textvariable=self.project_name)
+        self.name_entry.grid(row=0, column=2)
 
         description_label = tkinter.Label(projectframe, text='Description: ')
         description_label.grid(row=1, column=0)
@@ -124,9 +124,15 @@ class NewCode(tkinter.LabelFrame):
         self.recorded_sites.grid(row=1, column=0, columnspan=6, sticky=U.sticky_all)
 
         # save all specs
-        savebutton = tkinter.Button(self, text='Save all specifications and quit',
+        savebutton = tkinter.Button(self, text='Save code',
                                           command = self.record_all )
         savebutton.grid(sticky=U.sticky_all)
+
+    def focus_first_field(self):
+        """
+        Put keyboard focus on the first editable field in the form.
+        """
+        U.focus_widget(self.name_entry)
 
     def toggle_specs(self):
         """
@@ -249,7 +255,7 @@ class NewCode(tkinter.LabelFrame):
         else:
             all_specs.update({'sites': self.sites_container})
 
-        code_folder = os.path.expanduser(self.application.cwd)
+        code_folder = U.ensure_subdirectory(self.application.cwd, 'data')
         filename = tkinter.filedialog.asksaveasfilename(
                                       initialdir=code_folder,
                                       initialfile=pname+'.jod')
@@ -282,6 +288,7 @@ class NewCode(tkinter.LabelFrame):
             print('data: ', all_specs)
             print(f'Saved in {filename} and {html_file}')
             self.saved = True
+            self.application.finish_new_code()
             self.destroy()
         else:
             tkinter.messagebox.showinfo('File not saved', 'File has not been saved')

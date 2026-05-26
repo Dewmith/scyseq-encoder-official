@@ -1,18 +1,19 @@
 """
-Module that controls VLC player for codix encoder
+Module that controls media playback for codix encoder
 """
 
-import os
 import time
-import configparser
-
-from threading import Timer
 
 import tkinter
 import tkinter.messagebox
 from tkinter.colorchooser import askcolor
 
-import vlc
+from scyseq_encoder.config import load_encoder_config
+from scyseq_encoder.playerbackends import (
+    PlayerBackendError,
+    configured_backend_name,
+    create_player_backend,
+)
 
 #vlc states :
 #{0: 'NothingSpecial',
@@ -31,7 +32,26 @@ import vlc
 ## relief in ['flat', 'raised', 'sunken', 'solid', 'ridge', 'groove']
 
 DTIME = 10000 # ms forward and back time period for continuous play
-CONFIG = 'config.ini'
+
+
+def bound_time_to_media(value, max_time):
+    """Return a media time inside known bounds.
+
+    VLC reports non-positive durations while the media length is not available
+    yet. In that case only the lower bound can be enforced.
+    """
+    if value < 0:
+        return 0, "before_start"
+    if max_time > 0 and value > max_time:
+        return max_time, "after_end"
+    return value, None
+
+
+def regular_step_target(start_time, period_seconds, max_time):
+    """Return the intended end time for a regular playback step."""
+    target_time = start_time + int(round(period_seconds * 1000))
+    return bound_time_to_media(target_time, max_time)
+
 
 class PlayerControl(tkinter.LabelFrame):
     """
@@ -42,30 +62,25 @@ class PlayerControl(tkinter.LabelFrame):
     - a checkbox for setting regular playing
     """
 
-    def __init__(self, parent, file_name):
+    def __init__(self, parent, file_name, application=None):
         """
         Creates player control buttons
         """
-        self.application = parent
+        self.application = application or parent
 
-        config = configparser.ConfigParser()
-        if os.path.exists(os.path.join(self.application.cwd, CONFIG)):
-            config.read(os.path.join(self.application.cwd, CONFIG))
-        else:
-            config.read(CONFIG)
+        config = load_encoder_config(
+            self.application.cwd, required_sections=("playercontrol",)
+        )
 
-        border_width = config['playercontrol']['borderwidth']
-        ctrl_bg = config['playercontrol']['background']
-        relief = config['playercontrol']['relief']
-        self.dark_bg = config['playercontrol']['dark_bg']
-        self.light_bg = config['playercontrol']['light_bg']
-
+        player_config = config['playercontrol']
+        border_width = player_config.getint('borderwidth')
+        ctrl_bg = player_config['background']
+        relief = player_config['relief']
+        backend_name = configured_backend_name(player_config)
         tkinter.LabelFrame.__init__(self, parent)
 
         self.configure(background=ctrl_bg, borderwidth=border_width, padx=20, pady=20,
                                 relief=relief, text='Control: ', font=('bold',))
-
-        self.grid(column=1, row=0)
 
         self._mode = tkinter.StringVar(value='continuous')
         self._period = tkinter.StringVar(value='5')
@@ -114,38 +129,88 @@ class PlayerControl(tkinter.LabelFrame):
         self.bind('<Button-3>', self.change_color)
 
         # player instance
-        args = ['--no-xlib']
-        instance = vlc.Instance(args)
-        self.player = instance.media_player_new()
+        try:
+            self.player = create_player_backend(backend_name, file_name)
+        except PlayerBackendError as exc:
+            tkinter.messagebox.showinfo('Media player backend error', str(exc))
+            raise
 
-        self.player.set_mrl(file_name)
-        # This is a hack for time initialization: reads 1s and then goes back to 0
-        self.player.play()
-        time.sleep(1) # 0.1 is too short I loose sound!?
-        self.player.set_pause(do_pause=1)
         self._state = "paused"
-        self.max_time = self.player.get_length() # a long in ms
+        self._current_time = 0
+        self._step_after_id = None
+        self.max_time = self.refresh_max_time() # a long in ms
         self.time = 0 # 'Initial time')
-        if self.max_time == -1:
-            tkinter.messagebox.showinfo('Cannot get max time',
-                                  'Cannot get max time; this may cause problems')
         print('Length of media file: ', self.max_time, ' ms.')
 
         self.elements = [self, self.period_lab, self.time_lab, self.mode_check, self.unit_lab]
 
         self.times = []
 
-    def step_play(self, time_interval):
+    def refresh_max_time(self, attempts=5, delay=0.1):
+        """
+        Ask the media backend for the media length, allowing a short warm-up window.
+        """
+        max_time = self.player.get_length()
+        for _ in range(attempts):
+            if max_time > 0:
+                break
+            time.sleep(delay)
+            max_time = self.player.get_length()
+        self.max_time = max_time
+        return max_time
+
+    def shutdown(self):
+        """Pause playback and cancel delayed callbacks before the UI closes."""
+        if self._step_after_id is not None:
+            try:
+                self.after_cancel(self._step_after_id)
+            except tkinter.TclError:
+                pass
+            self._step_after_id = None
+
+        try:
+            self.player.pause()
+        except Exception:
+            pass
+        self._state = "paused"
+
+    def step_play(self, time_interval, target_time=None):
         """
         Plays for a time step 'time_interval'
         """
         # if self.application.state['code_loaded'] and self.application.context != 'processing':
         #             self._root().framework.spec_frame.start_but.config(state='disabled')
-        print('Start step play at: ', self.time)
+        start_time = self.time
+        print('Start step play at: ', start_time)
+        if target_time is None:
+            target_time, _ = regular_step_target(
+                start_time,
+                time_interval,
+                self.max_time,
+            )
         self.state = "s_playing"
-        interval_timer = Timer(time_interval, self.dopause)
         self.player.play()
-        interval_timer.start()
+        delay = max(0, int(round(time_interval * 1000)))
+        self._step_after_id = self.after(delay, self.finish_step_play, target_time)
+
+    def finish_step_play(self, target_time):
+        """
+        Pause after a regular step and snap the player to the intended target.
+        """
+        self._step_after_id = None
+        self.player.pause()
+        print('Raw stop time before snap: ', self.player.get_time() if hasattr(self.player, 'get_time') else self._current_time)
+        self.time = target_time
+        self.state = "paused"
+        print('End time: ', target_time)
+
+        if self.application.context == "processing":
+            self.play_but.config(state='disabled')
+            self.application.time_step = '1p'
+
+            print('End PP time step: ', self.application.time_step)
+
+        self.finish_playpause()
 
     def cont_play(self):
         """
@@ -159,7 +224,7 @@ class PlayerControl(tkinter.LabelFrame):
         """
         Pause the player.
         """
-        self.player.set_pause(do_pause=1)
+        self.player.pause()
         self.state = "paused"
 #        #### leomodif
 #        LP: passé dans fonction playpause.
@@ -173,22 +238,16 @@ class PlayerControl(tkinter.LabelFrame):
         - pause if the player is playing.
         """
         if self.mode == 'regular':
-            if self.period is not None :
-                itime = self.player.get_time()
-                self.step_play(self.period)
-
-                while self.state != 'paused':
-                    pass # wait for state == 'paused'
-                print('End time: ', self.time)
-
-                ftime = itime + int(self.period*1000)
-                self.time = ftime #, 'Synchronized time')
-
-                if self.application.context == "processing":
-                    self.play_but.config(state='disabled')
-                    self.application.time_step = '1p'
-
-                    print('End PP time step: ', self.application.time_step)
+            period = self.period
+            if period is not None :
+                itime = self.time
+                target_time, _ = regular_step_target(
+                    itime,
+                    period,
+                    self.max_time,
+                )
+                self.step_play(period, target_time)
+                return
             else:
                 pass
 
@@ -205,6 +264,12 @@ class PlayerControl(tkinter.LabelFrame):
 
             raise ValueError('Unknown player mode' + self.mode)
 
+        self.finish_playpause()
+
+    def finish_playpause(self):
+        """
+        Apply common post-play/pause context updates.
+        """
         if self.application.context == 'processing' :
             self.application.context = 'not_recorded'
 
@@ -261,26 +326,32 @@ class PlayerControl(tkinter.LabelFrame):
         Time comes from the player but we need more control. We set it as a
         property to have more control.
         """
-        return self.player.get_time() # in ms
+        if self.state == "paused":
+            return self._current_time
+
+        player_time = self.player.get_time()
+        if player_time >= 0:
+            self._current_time = player_time
+        return player_time # in ms
 
     @time.setter
     def time(self, value):
 
-        if value < 0:
+        if value > 0 and self.max_time <= 0:
+            self.refresh_max_time()
+        tval, bound = bound_time_to_media(value, self.max_time)
+        if bound == "before_start":
             tkinter.messagebox.showinfo('Value Error',
                               'cannot set time before beginning sets to zero')
-            tval = 0
-        elif value > self.max_time:
+        elif bound == "after_end":
             tkinter.messagebox.showinfo('Value Error',
                               'cannot set time after end sets to max time')
-            tval = self.max_time
-        else:
-            tval = value
 
         self.player.set_time(tval)
+        self._current_time = tval
         time_sec = '{:10.3f}'.format(tval/1000.)
         self._time.set(time_sec)
-        print(f'Player time setter: {self.time}.')
+        print(f'Player time setter: {tval}.')
 
 #    def kb_set_period(self, tkevent):
 #        """

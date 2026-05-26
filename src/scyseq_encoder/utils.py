@@ -1,10 +1,29 @@
 # import ib
+import os
 import tkinter
 from pymediainfo import MediaInfo
 
 sticky_all = (tkinter.W, tkinter.N, tkinter.S, tkinter.E)
 
 # sec_abbrev = ('seconde', 'secondes', 'sec.', 'sec', 'second', 'seconds', 's', 's.')
+
+def focus_widget(widget):
+    """
+    Give keyboard focus to a widget and bring its window to the front.
+    """
+    top_level = widget.winfo_toplevel()
+    top_level.update_idletasks()
+    top_level.lift()
+    top_level.focus_force()
+    widget.focus_set()
+
+def ensure_subdirectory(parent, name):
+    """
+    Create a direct subdirectory if needed and return its path.
+    """
+    folder = os.path.join(os.path.expanduser(parent), name)
+    os.makedirs(folder, exist_ok=True)
+    return folder
 
 def is_valid_media(fname):
     if is_valid_filename(fname):

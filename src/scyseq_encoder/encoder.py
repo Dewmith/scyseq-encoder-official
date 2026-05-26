@@ -9,7 +9,6 @@ We need doc
 import os
 # import json
 #import time
-import pathlib
 
 import tkinter
 from tkinter import filedialog
@@ -20,20 +19,17 @@ import tkinter.simpledialog
 
 # from datetime import datetime # datetime.now().strftime('%c')
 
-import codix.encoder.utils as U
-from codix.encoder.infoframe import InfoFrame
-from codix.encoder.playercontrol import PlayerControl
-from codix.encoder.applicationmenu import ApplicationMenu
-from codix.encoder.codingframe import FrameworkFrame
-from codix.encoder.newcode import NewCode
+import scyseq_encoder.utils as U
+from scyseq_encoder.infoframe import InfoFrame
+from scyseq_encoder.playercontrol import PlayerControl
+from scyseq_encoder.applicationmenu import ApplicationMenu
+from scyseq_encoder.codingframe import FrameworkFrame
+from scyseq_encoder.config import get_encoder_layout, load_encoder_config
+from scyseq_encoder.newcode import NewCode
 
 __version__ = '0.9'
 __author__ = 'L. Pezard'
 __licence__ = 'GPL'
-
-CWD_FILE = 'cwdfile.ini'
-DEFAULT_CWD = '~'
-# DEFAULT_CWD = "~/Documents/videos_synchrony/vidéosynchrony/"
 
 class Application(tkinter.Tk):
     """
@@ -61,12 +57,20 @@ class Application(tkinter.Tk):
                           'version': __version__} # data
 
         self._context = "standard"
+        self.info = None
+        self.control = None
+        self.framework = None
+        self._control_window = None
+        self._coding_window = None
         self.cwd = self.__set_cwd()
+        self.encoder_layout = get_encoder_layout(self.cwd)
         print('Current working directory set to :', self.cwd)
-        self.interface = True
+        print('Encoder layout set to :', self.encoder_layout)
+        self.protocol("WM_DELETE_WINDOW", self.quit_session)
         # FIXME: this is related to coding framework.
         # self.recorded_steps = []
         self.recorded_steps = set()
+        self.coding_workspace = None
 
 # Working directory
 
@@ -75,71 +79,31 @@ class Application(tkinter.Tk):
         Reads initial cwd from file or from default value and set cwd to the one
         provided through filedialog.
      
-        Also make sure that the folders "media" and "data" are present. Create
-        them if they are lacking.
+        Also make sure that the folder "data" is present. Create it if it is
+        lacking.
         """
-        if os.path.exists(CWD_FILE):
-            with open(CWD_FILE, 'r', encoding='utf-8') as cwdfile:
+        config = load_encoder_config(required_sections=("application",))
+        cwd_filename = config["application"]["cwd_file"]
+        default_cwd = config["application"]["default_cwd"]
+
+        if os.path.exists(cwd_filename):
+            with open(cwd_filename, 'r', encoding='utf-8') as cwdfile:
                 initdir = os.path.expanduser(cwdfile.readline())
                 # print('initdir from file: ', initdir)
         else:
-            initdir = os.path.expanduser(DEFAULT_CWD)
+            initdir = os.path.expanduser(default_cwd)
             # print('initdir default: ', initdir)
 
         cwd = ''
         while cwd == '':
             cwd = filedialog.askdirectory(title="Choose working directory",
                                           initialdir=initdir, mustexist=True)
-        with open(CWD_FILE, 'w', encoding='utf-8') as cwdfile:
+        with open(cwd_filename, 'w', encoding='utf-8') as cwdfile:
             cwdfile.write(cwd)
 
-        # check that subfolders 'media' and 'data' exist. If not create them
-        if not os.path.exists(os.path.join(cwd, 'media')):
-            pathlib.Path(os.path.join(cwd, 'media')).mkdir()
-        if not os.path.exists(os.path.join(cwd, 'data')):
-            pathlib.Path(os.path.join(cwd, 'data')).mkdir()
+        U.ensure_subdirectory(cwd, "data")
 
         return cwd
-
-# Interface fonction
-
-    def change_interface(self):
-        """
-        Change the interface looking.
-        """
-        if self.interface :
-            self.change_color(['light_to_dark',self.control.elements,
-                                self.framework.elements, self.info.elements])
-            self.interface = False
-            self.framework.interface_button.config(text='Light mode')
-        else :
-            self.change_color(['dark_to_light', self.control.elements,
-                                self.framework.elements, self.info.elements])
-            self.framework.interface_button.config(text='Dark mode')
-            self.interface = True
-
-    def change_color(self, inlist):
-        """
-        Change color theme
-        """
-        if inlist[0] == 'light_to_dark':
-            for zone in inlist[1:] :
-                for elem in zone :
-                    if elem == self.control.elements :
-                        elem.config(background = self.control.dark_bg)
-                    if elem == self.info.elements :
-                        elem.config(background = self.info.dark_bg)
-                    else :
-                        elem.config(background = self.framework.dark_bg)
-        else :
-            for zone in inlist[1:] :
-                for elem in zone :
-                    if elem == self.control.elements :
-                        elem.config(background = self.control.light_bg)
-                    if elem == self.info.elements :
-                        elem.config(background = self.info.light_bg)
-                    else:
-                        elem.config(background = self.framework.light_bg)
 
 # Menu related functions
 #-----------------------
@@ -150,6 +114,13 @@ class Application(tkinter.Tk):
         self.newcode = NewCode(parent=self)
         self.newcode.grid(row=1, column=1, sticky=U.sticky_all)
         self.menu.disable_actions()
+        self.after_idle(self.newcode.focus_first_field)
+
+    def finish_new_code(self):
+        """Return to the main action menu after defining a new code.
+        """
+        self.newcode = None
+        self.menu.enable_actions()
 
     def start_session(self):
         """Starting a new coding session
@@ -158,7 +129,9 @@ class Application(tkinter.Tk):
                               states=(tkinter.NORMAL,    # load media
                                       tkinter.DISABLED,  # load code
                                       tkinter.DISABLED)) # load data
-        self.info.grid(row=1, column=1, sticky=U.sticky_all)
+        self.__grid_information_frame()
+        if not self.detached_layout:
+            self.__make_coding_workspace()
         self.menu.disable_actions()
 
     def retrieve_session(self):
@@ -168,7 +141,9 @@ class Application(tkinter.Tk):
                               states=(tkinter.DISABLED, # load code
                                       tkinter.DISABLED, # load media
                                       tkinter.NORMAL))  # load data
-        self.info.grid(row=1, column=1, sticky=U.sticky_all)
+        self.__grid_information_frame()
+        if not self.detached_layout:
+            self.__make_coding_workspace()
         self.menu.disable_actions()
 
     def reset(self):
@@ -190,6 +165,76 @@ class Application(tkinter.Tk):
         """
         self.notimplemented()
 
+    @property
+    def detached_layout(self):
+        """Whether encoder content should be split into separate windows."""
+        return self.encoder_layout == "detached"
+
+    def __grid_information_frame(self):
+        """
+        Put the information frame in the root window.
+        """
+        if self.detached_layout:
+            self.title(f'Codix - Information - version: {__version__}')
+            self.grid_columnconfigure(0, weight=1)
+            self.grid_rowconfigure(0, weight=1)
+            self.info.grid(row=0, column=0, sticky=U.sticky_all)
+        else:
+            self.info.grid(row=1, column=1, sticky=U.sticky_all)
+
+    def __detached_window(self, attr_name, title):
+        """
+        Return an application-managed detached content window.
+        """
+        window = getattr(self, attr_name)
+        if window is not None and window.winfo_exists():
+            window.deiconify()
+            window.lift()
+            return window
+
+        window = tkinter.Toplevel(self)
+        window.title(f'Codix - {title} - version: {__version__}')
+        window.resizable(tkinter.TRUE, tkinter.TRUE)
+        window.protocol("WM_DELETE_WINDOW", self.__refocus_information_window)
+        window.grid_columnconfigure(0, weight=1)
+        window.grid_rowconfigure(0, weight=1)
+        setattr(self, attr_name, window)
+        return window
+
+    def __refocus_information_window(self):
+        """
+        Keep detached content windows open and return focus to Information.
+        """
+        try:
+            self.deiconify()
+            self.lift()
+            self.focus_force()
+        except tkinter.TclError:
+            pass
+
+    def __control_parent(self):
+        if self.detached_layout:
+            return self.__detached_window("_control_window", "Control")
+        return self
+
+    def __coding_parent(self):
+        if self.detached_layout:
+            return self.__detached_window("_coding_window", "Coding framework")
+        return self
+
+    def quit_session(self):
+        """
+        Close the encoder session and shut down playback cleanly.
+        """
+        if self.control is not None and self.control.winfo_exists():
+            self.control.shutdown()
+
+        for window in (self._control_window, self._coding_window):
+            if window is not None and window.winfo_exists():
+                window.destroy()
+
+        self.destroy()
+
 # Functions related to infoframe
 #-------------------------------
 
@@ -197,17 +242,73 @@ class Application(tkinter.Tk):
         """
         create a player control frame
         """
-        self.control = PlayerControl(parent=self, file_name = fname)
-        self.control.grid(row=1, column=0, sticky=U.sticky_all)
+        parent = self.__control_parent()
+        self.control = PlayerControl(
+            parent=parent,
+            file_name=fname,
+            application=self,
+        )
+        if self.detached_layout:
+            self.control.grid(row=0, column=0, sticky=U.sticky_all)
+            parent.lift()
+        else:
+            self.control.grid(row=1, column=0, sticky=U.sticky_all)
         self.state['media_loaded'] = True
 
     def make_coding_frame(self, fname):
         """
         creates the coding frame
         """
-        self.framework = FrameworkFrame(parent=self, filename=fname)
-        self.framework.grid(row=2, column=0, sticky=U.sticky_all)
+        self.__make_coding_workspace()
+        self.framework = FrameworkFrame(
+            parent=self.coding_workspace,
+            filename=fname,
+            application=self,
+        )
+        self.framework.grid(row=0, column=0, sticky=U.sticky_all,
+                            padx=20, pady=20)
         self.state['code_loaded'] = True
+
+    def __make_coding_workspace(self):
+        """
+        Create the lower yellow area that holds coding widgets.
+        """
+        if self.coding_workspace is not None and self.coding_workspace.winfo_exists():
+            return
+
+        config = load_encoder_config(
+            self.cwd, required_sections=("codingframework",)
+        )
+        coding_config = config["codingframework"]
+        parent = self.__coding_parent()
+
+        if self.detached_layout:
+            parent.grid_columnconfigure(0, weight=1)
+            parent.grid_rowconfigure(0, weight=1)
+        else:
+            self.grid_columnconfigure(0, weight=1)
+            self.grid_columnconfigure(1, weight=1)
+            self.grid_rowconfigure(2, weight=1)
+
+        self.coding_workspace = tkinter.LabelFrame(parent)
+        self.coding_workspace.configure(
+            background=coding_config["background"],
+            borderwidth=coding_config.getint("borderwidth"),
+            padx=20,
+            pady=20,
+            relief=coding_config["relief"],
+            text='Coding framework: ',
+            font=('bold',),
+        )
+        if self.detached_layout:
+            self.coding_workspace.grid(row=0, column=0, sticky=U.sticky_all)
+            parent.lift()
+        else:
+            self.coding_workspace.grid(row=2, column=0, columnspan=2,
+                                       sticky=U.sticky_all)
+        self.coding_workspace.grid_columnconfigure(0, weight=1)
+        self.coding_workspace.grid_columnconfigure(1, weight=1)
+        self.coding_workspace.grid_rowconfigure(0, weight=1)
 
     @property
     def context(self):
@@ -260,7 +361,7 @@ class Application(tkinter.Tk):
             self.framework.coding_comments = self.container['comments']
             # self.container['media'] = self.info.media_file.get()
 
-            self.time_step = 'last'
+            self.time_step = 'last_recorded'
             print('TIME_STEP: ', self.time_step)
 
         elif value == "processing":
@@ -345,7 +446,16 @@ class Application(tkinter.Tk):
 
         elif value == 'last':
             self.__time_step = self.times_length - 1
-            self.control.time = self.control.times[-1]
+            if self.control.times:
+                self.control.time = self.control.times[-1]
+        elif value == 'last_recorded':
+            if self.recorded_steps:
+                self.__time_step = max(self.recorded_steps)
+            else:
+                self.__time_step = max(0, self.times_length - 1)
+            if self.control.times:
+                time_index = min(self.__time_step, self.times_length - 1)
+                self.control.time = self.control.times[time_index]
         else:
             # raise error ?
             pass

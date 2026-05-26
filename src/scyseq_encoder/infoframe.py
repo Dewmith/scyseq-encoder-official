@@ -1,6 +1,5 @@
 import os
 import json
-import configparser
 
 # from pathlib import Path # Only used once in a comment...
 # import os.path as opath
@@ -11,7 +10,8 @@ import tkinter.filedialog
 import tkinter.messagebox
 from tkinter.colorchooser import askcolor
 
-import codix.encoder.utils as U
+from scyseq_encoder.config import load_encoder_config
+import scyseq_encoder.utils as U
 
 #### leomodif : on met ces variables dans config.ini directement
 
@@ -20,8 +20,59 @@ import codix.encoder.utils as U
 #disabled_bg = 'light grey' # disabled background
 #relief = 'groove'
 #filename_width = 30
-CONFIG = 'config.ini'
 # relief in ['flat', 'raised', 'sunken', 'solid', 'ridge', 'groove']
+
+
+def coded_sample_lengths(data):
+    """
+    Return the lengths of all coded sequences in a Codix data container.
+    """
+    lengths = []
+    for site_data in data.values():
+        if not isinstance(site_data, dict):
+            continue
+        for sequence in site_data.values():
+            if hasattr(sequence, "__len__"):
+                lengths.append(len(sequence))
+    return lengths
+
+
+def resume_step_count(data, comments=None):
+    """
+    Infer how many regular-coding steps can safely be resumed.
+    """
+    lengths = coded_sample_lengths(data)
+    if lengths:
+        return min(lengths)
+    if comments:
+        return len(comments)
+    return 0
+
+
+def normalize_resume_data(record):
+    """
+    Normalize loaded session state without relying on the number of times.
+    """
+    data = record.get("data", {})
+    comments = list(record.get("comments", []))
+    times = list(record.get("times", []))
+    count = resume_step_count(data, comments)
+
+    if len(comments) < count:
+        comments.extend([""] * (count - len(comments)))
+    elif len(comments) > count:
+        comments = comments[:count]
+
+    if not times and count:
+        period = record.get("code", {}).get("period")
+        step = int(float(period) * 1000) if period else 0
+        times = [step * index for index in range(count + 1)]
+
+    return {
+        "times": times,
+        "comments": comments,
+        "recorded_steps": set(range(1, count + 1)),
+    }
 
 class InfoFrame(tkinter.LabelFrame):
 
@@ -29,24 +80,19 @@ class InfoFrame(tkinter.LabelFrame):
         tkinter.LabelFrame.__init__(self, parent)
         self.application = parent
 
-        config = configparser.ConfigParser()
-        if os.path.exists(os.path.join(self.application.cwd, CONFIG)):
-            config.read(os.path.join(self.application.cwd, CONFIG))
-        else:
-            config.read(CONFIG)
+        config = load_encoder_config(
+            self.application.cwd, required_sections=("infoframe",)
+        )
 
-        bd = config['infoframe']['borderwidth']
+        bd = config['infoframe'].getint('borderwidth')
         info_bg = config['infoframe']['background']
         relief = config['infoframe']['relief']
         disabled_bg = config['infoframe']['disabled_bg']
-        filename_width = config['infoframe']['filename_width']
-        self.dark_bg = config['infoframe']['dark_bg']
-        self.light_bg = config['infoframe']['light_bg']
-
+        filename_width = config['infoframe'].getint('filename_width')
         self.configure(background=info_bg, borderwidth=bd, padx=20, pady=20,
                        relief=relief, text='Information: ', font=(tkinter.font.BOLD,))
 
-        self.grid(column=1, row=0)
+        self.grid_columnconfigure(1, weight=1)
 
         self.code_file = tkinter.StringVar()
         self.media_file = tkinter.StringVar()
@@ -55,9 +101,10 @@ class InfoFrame(tkinter.LabelFrame):
 
         # Directory
         self.directory_label = tkinter.Label(self, text='Directory: ', background = info_bg)
-        self.directory_label.grid(row =1, column =0)
+        self.directory_label.grid(row=1, column=0, sticky=tkinter.W)
         self.directory_msg = tkinter.Label(self, text= 'Please load file', background=info_bg)
-        self.directory_msg.grid(row=1, column = 1,)
+        self.directory_msg.configure(anchor=tkinter.W)
+        self.directory_msg.grid(row=1, column=1, sticky=U.sticky_all)
 
         # Media File
         self.media_label = tkinter.Label(self, text='Media file: ', background=info_bg)
@@ -66,7 +113,7 @@ class InfoFrame(tkinter.LabelFrame):
                                         state=tkinter.DISABLED,
                                         width=filename_width,
                                         disabledbackground=disabled_bg)
-        media_msg.grid(row=2, column=1, sticky=tkinter.W)
+        media_msg.grid(row=2, column=1, sticky=U.sticky_all)
         self.media_load = tkinter.Button(self, text='Load', state=states[0],
                                          command=self.ask_media)
         self.media_load.grid(row=2, column=2, sticky=tkinter.W)
@@ -80,7 +127,7 @@ class InfoFrame(tkinter.LabelFrame):
                                        state=tkinter.DISABLED,
                                        width=filename_width,
                                        disabledbackground=disabled_bg)
-        code_msg.grid(row=3, column=1, sticky=tkinter.W)
+        code_msg.grid(row=3, column=1, sticky=U.sticky_all)
         self.code_load = tkinter.Button(self, text='Load',
                                         state=states[1],
                                         command=self.ask_code)
@@ -94,7 +141,7 @@ class InfoFrame(tkinter.LabelFrame):
                                        state=tkinter.DISABLED,
                                        width=filename_width,
                                        disabledbackground=disabled_bg)
-        data_msg.grid(row=4, column=1, sticky=tkinter.W)
+        data_msg.grid(row=4, column=1, sticky=U.sticky_all)
         self.data_load = tkinter.Button(self, text='Load',
                                         state=states[2],
                                         command=self.ask_data)
@@ -105,6 +152,11 @@ class InfoFrame(tkinter.LabelFrame):
 
         self.bind('<Button-3>', self.change_color)
 
+    def data_folder(self):
+        """
+        Return the working directory's data folder, creating it if needed.
+        """
+        return U.ensure_subdirectory(self.application.cwd, 'data')
 
     def ask_media(self):
         """Load media file
@@ -141,7 +193,7 @@ class InfoFrame(tkinter.LabelFrame):
 
         # lpcomment:
         # Finally, I don't like .jod extension. maybe go back to .cod?
-        code_folder = os.path.expanduser(self.application.cwd)
+        code_folder = self.data_folder()
         code_filetypes = [('Code file', '*.cod'), ('New code', '*.jod')]
         fname = tkinter.filedialog.askopenfilename(filetypes= code_filetypes,
                                             initialdir=code_folder)
@@ -157,7 +209,7 @@ class InfoFrame(tkinter.LabelFrame):
 
         #fname = "/home/leo/codix-suite/codix/codix-encoder/new_record"
 
-        data_folder = os.path.join(os.path.expanduser(self.application.cwd), 'data')
+        data_folder = self.data_folder()
         data_filetypes = [('Codix data file', '*.cdx'), ('All files', '*.*')]
 
         fname = tkinter.filedialog.askopenfilename(filetypes= data_filetypes,
@@ -198,16 +250,11 @@ class InfoFrame(tkinter.LabelFrame):
         else :
             tkinter.messagebox.showinfo('Cannot load code file', " Code file doesn't exist or not in directory %s "  % code)
 # lpcomment: everything at the good place in the container
+        resume_state = normalize_resume_data(data)
+        data['times'] = resume_state['times']
+        data['comments'] = resume_state['comments']
         self.application.container.update(data)
-
-        #### LEOMODIF ici on a 2 choix, soit on met le recorded_step dans le container pour retrieve plus facilement mais on en a pas nécéssairement besoin
-            # soit on crée une liste de la longueur des temps déja visionnés (donc enregistrés) pour éviter de surcharger le container
-
-        #self.application.recorded_steps = data['recorded_steps']
-#        list = []
-#        for i in range(1,len(data['times'])):
-#            list.append(i)
-        self.application.recorded_steps = set(range(1, len(data['times'])))
+        self.application.recorded_steps = resume_state['recorded_steps']
         print(self.application.recorded_steps)
         print(self.application.container)
 
@@ -227,7 +274,7 @@ class InfoFrame(tkinter.LabelFrame):
 
     def save_as(self):
         fname = self.data_file.get()
-        data_folder = os.path.join(os.path.expanduser(self.application.cwd), 'data')
+        data_folder = self.data_folder()
         filename = \
         tkinter.filedialog.asksaveasfilename(initialdir=data_folder)
 
