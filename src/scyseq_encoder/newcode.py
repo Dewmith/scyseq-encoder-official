@@ -14,8 +14,8 @@ import tkinter.filedialog
 from functools import partial
 from datetime import datetime
 
-import codix.encoder.utils as U
-import codix.encoder.htmlreport as H
+import scyseq_encoder.utils as U
+import scyseq_encoder.htmlreport as H
 
 VERSION = '0.9'
 

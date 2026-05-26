@@ -9,3 +9,4 @@ cwdfile.ini
 **/.DS_Store
 src/encoder/videotest.mp4
 *.bak
+*.egg-info/

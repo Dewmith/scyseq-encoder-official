@@ -10,8 +10,8 @@ import tkinter.filedialog
 import tkinter.messagebox
 from tkinter.colorchooser import askcolor
 
-from codix.encoder.config import load_encoder_config
-import codix.encoder.utils as U
+from scyseq_encoder.config import load_encoder_config
+import scyseq_encoder.utils as U
 
 #### leomodif : on met ces variables dans config.ini directement
 

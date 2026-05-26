@@ -16,7 +16,7 @@ def load_encoder_config(cwd=None, required_sections=()):
     """
     config = configparser.ConfigParser()
     config.read_string(
-        files("codix.encoder").joinpath(CONFIG_FILENAME).read_text(encoding="utf-8")
+        files("scyseq_encoder").joinpath(CONFIG_FILENAME).read_text(encoding="utf-8")
     )
 
     if cwd is not None:

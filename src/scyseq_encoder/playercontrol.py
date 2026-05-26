@@ -8,8 +8,8 @@ import tkinter
 import tkinter.messagebox
 from tkinter.colorchooser import askcolor
 
-from codix.encoder.config import load_encoder_config
-from codix.encoder.playerbackends import (
+from scyseq_encoder.config import load_encoder_config
+from scyseq_encoder.playerbackends import (
     PlayerBackendError,
     configured_backend_name,
     create_player_backend,

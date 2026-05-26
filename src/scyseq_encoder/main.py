@@ -1,7 +1,7 @@
 """
 Main application module
 """
-from codix.encoder.encoder import Application, __version__
+from scyseq_encoder.encoder import Application, __version__
 
 def main():
     app = Application()

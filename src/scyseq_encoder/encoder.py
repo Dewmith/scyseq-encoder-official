@@ -19,13 +19,13 @@ import tkinter.simpledialog
 
 # from datetime import datetime # datetime.now().strftime('%c')
 
-import codix.encoder.utils as U
-from codix.encoder.infoframe import InfoFrame
-from codix.encoder.playercontrol import PlayerControl
-from codix.encoder.applicationmenu import ApplicationMenu
-from codix.encoder.codingframe import FrameworkFrame
-from codix.encoder.config import get_encoder_layout, load_encoder_config
-from codix.encoder.newcode import NewCode
+import scyseq_encoder.utils as U
+from scyseq_encoder.infoframe import InfoFrame
+from scyseq_encoder.playercontrol import PlayerControl
+from scyseq_encoder.applicationmenu import ApplicationMenu
+from scyseq_encoder.codingframe import FrameworkFrame
+from scyseq_encoder.config import get_encoder_layout, load_encoder_config
+from scyseq_encoder.newcode import NewCode
 
 __version__ = '0.9'
 __author__ = 'L. Pezard'
