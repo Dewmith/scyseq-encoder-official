@@ -1,3 +1,7 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
 [project]
 name = "scyseq-encoder"
 version = "0.1.0"
@@ -9,6 +13,7 @@ dependencies = ["python-vlc", "pymediainfo"]
 
 [project.optional-dependencies]
 dev = ["pytest"]
+build = ["pyinstaller"]
 docs = ["sphinx", "myst-parser", "sphinxcontrib-bibtex", "sphinxcontrib-mermaid"]
 mpv = ["mpv"]
 
@@ -17,6 +22,11 @@ scyseq-encoder = "scyseq_encoder.main:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/scyseq_encoder"]
+force-include = { "src/scyseq_encoder/config.ini" = "scyseq_encoder/config.ini" }
 
 [tool.hatch.envs.default]
-features = ["dev", "docs"]
+features = ["dev", "docs", "build"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
